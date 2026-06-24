@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>NovaLink Web</title>
+
+<style>
+body {
+  margin:0;
+  font-family: Arial;
+  background: linear-gradient(135deg,#0f172a,#1e1b4b);
+  color:white;
+}
+
+.center {
+  display:flex;
+  height:100vh;
+  justify-content:center;
+  align-items:center;
+}
+
+.box {
+  background: rgba(255,255,255,0.08);
+  padding:20px;
+  border-radius:12px;
+  width:320px;
+  backdrop-filter: blur(10px);
+}
+
+input, textarea {
+  width:100%;
+  margin:6px 0;
+  padding:10px;
+  border:none;
+  border-radius:8px;
+}
+
+button {
+  width:100%;
+  padding:10px;
+  margin-top:6px;
+  border:none;
+  border-radius:8px;
+  background:#4f46e5;
+  color:white;
+  cursor:pointer;
+}
+
+.nav {
+  display:flex;
+  justify-content:space-between;
+  padding:12px;
+  background:rgba(0,0,0,0.3);
+}
+
+.feed {
+  width:400px;
+  margin:20px auto;
+}
+
+.post {
+  background:rgba(255,255,255,0.08);
+  padding:10px;
+  margin:10px 0;
+  border-radius:10px;
+}
+
+img {
+  border-radius:50%;
+}
+</style>
+</head>
+
+<body>
+
+<!-- AUTH -->
+<div id="auth" class="center">
+  <div class="box">
+    <h2>NovaLink</h2>
+    <input id="email" placeholder="Email">
+    <input id="password" type="password" placeholder="Password">
+    <button onclick="signup()">Sign Up</button>
+    <button onclick="login()">Login</button>
+  </div>
+</div>
+
+<!-- APP -->
+<div id="app" style="display:none;">
+
+  <div class="nav">
+    <div>NovaLink</div>
+    <button onclick="logout()" style="width:100px;">Logout</button>
+  </div>
+
+  <div class="box" style="margin:20px auto;">
+    <h3>Create Profile</h3>
+
+    <img id="avatar" width="60" height="60" src="https://via.placeholder.com/60">
+
+    <input type="file" id="fileInput">
+    <input id="username" placeholder="Username">
+    <button onclick="saveProfile()">Save Profile</button>
+  </div>
+
+  <div class="box" style="margin:auto; width:400px;">
+    <textarea id="postText" placeholder="What's on your mind?"></textarea>
+    <button onclick="createPost()">Post</button>
+  </div>
+
+  <div id="feed" class="feed"></div>
+</div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+import {
+  getAuth,
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  signOut,
+  onAuthStateChanged
+} from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
+
+import {
+  getFirestore,
+  collection,
+  addDoc,
+  query,
+  orderBy,
+  onSnapshot,
+  doc,
+  setDoc,
+  getDoc,
+  updateDoc,
+  increment,
+  serverTimestamp
+} from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+
+import {
+  getStorage,
+  ref,
+  uploadBytes,
+  getDownloadURL
+} from "https://www.gstatic.com/firebasejs/10.7.1/firebase-storage.js";
+
+/* 🔥 PASTE YOUR FIREBASE CONFIG HERE */
+const firebaseConfig = {
+  apiKey: "PASTE",
+  authDomain: "PASTE",
+  projectId: "PASTE",
+  storageBucket: "PASTE",
+  messagingSenderId: "PASTE",
+  appId: "PASTE"
+};
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const storage = getStorage(app);
+
+/* AUTH */
+window.signup = () => createUserWithEmailAndPassword(auth,email.value,password.value);
+window.login = () => signInWithEmailAndPassword(auth,email.value,password.value);
+window.logout = () => signOut(auth);
+
+/* PROFILE SAVE */
+window.saveProfile = async () => {
+  const user = auth.currentUser;
+  const file = fileInput.files[0];
+
+  let photoURL = "";
+
+  if(file){
+    const storageRef = ref(storage, "profiles/" + user.uid);
+    await uploadBytes(storageRef, file);
+    photoURL = await getDownloadURL(storageRef);
+  }
+
+  await setDoc(doc(db,"users",user.uid),{
+    username: username.value,
+    photoURL: photoURL,
+    email: user.email
+  });
+
+  loadProfile();
+};
+
+/* LOAD PROFILE */
+async function loadProfile(){
+  const user = auth.currentUser;
+  const snap = await getDoc(doc(db,"users",user.uid));
+
+  if(snap.exists()){
+    const data = snap.data();
+    avatar.src = data.photoURL || "https://via.placeholder.com/60";
+    username.value = data.username || "";
+  }
+}
+
+/* POSTS */
+window.createPost = async () => {
+  const user = auth.currentUser;
+  const userData = await getDoc(doc(db,"users",user.uid));
+
+  const name = userData.exists() ? userData.data().username : user.email;
+  const photo = userData.exists() ? userData.data().photoURL : "";
+
+  await addDoc(collection(db,"posts"),{
+    text: postText.value,
+    name,
+    photo,
+    likes: 0,
+    time: serverTimestamp()
+  });
+
+  postText.value = "";
+};
+
+/* LIKE */
+window.likePost = async (id) => {
+  await updateDoc(doc(db,"posts",id),{
+    likes: increment(1)
+  });
+};
+
+/* REAL TIME FEED */
+function loadPosts(){
+  const q = query(collection(db,"posts"), orderBy("time","desc"));
+
+  onSnapshot(q, snap => {
+    let html = "";
+
+    snap.forEach(d => {
+      const p = d.data();
+
+      html += `
+        <div class="post">
+          <img src="${p.photo || 'https://via.placeholder.com/30'}" width="30" height="30">
+          <b>${p.name}</b>
+          <p>${p.text}</p>
+
+          <button onclick="likePost('${d.id}')">
+            ❤️ Like (${p.likes || 0})
+          </button>
+        </div>
+      `;
+    });
+
+    feed.innerHTML = html;
+  });
+}
+
+/* AUTH STATE */
+onAuthStateChanged(auth, user => {
+  if(user){
+    auth.style.display="none";
+    app.style.display="block";
+    loadProfile();
+    loadPosts();
+  }
+});
+</script>
+
+</body>
+</html>
